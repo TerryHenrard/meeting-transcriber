@@ -167,7 +167,7 @@ choisis celle qui domine.
 | `--speakers` | auto | nombre exact d'intervenants |
 | `--min-speakers` / `--max-speakers` | auto | fourchette |
 | `--device` | `auto` | forcer `cuda` ou `cpu` |
-| `--compute-type` | `auto` | `float16` sur GPU, `int8` sur CPU |
+| `--compute-type` | `auto` | `float16` sur CUDA ≥ sm_70, `int8` sur sm_61 et CPU, `float32` sur les autres GPU CUDA plus anciens pris en charge |
 | `--batch-size` | `16` | à réduire si la mémoire GPU sature |
 | `--max-gap` | `2.0` | silence max, en secondes, pour fusionner deux tours d'un même locuteur |
 | `--fill-nearest` | désactivé | attribue le locuteur le plus proche au lieu de laisser `SPEAKER_?` |
@@ -208,12 +208,17 @@ n'ont pas été acceptées avec le compte qui a créé le jeton.
 NVIDIA : mets à jour le pilote NVIDIA.
 
 **« n'est pas prise en charge par PyTorch »** ou **`no kernel image is available
-for execution on the device`** : l'installation date d'avant la prise en charge
-des cartes récentes (RTX 50xx). Mets à jour l'outil :
+for execution on the device`** : si ta carte est plus récente que les architectures
+incluses dans PyTorch, mets à jour l'outil avec
 `uv tool install --reinstall git+https://github.com/TerryHenrard/meeting-transcriber`.
+Si elle est trop ancienne, garde `--device auto` pour basculer sur le CPU ou
+utilise `--device cpu`. Les puces intégrées Intel et AMD ne fournissent pas CUDA.
+Sur CPU, essaie `--model medium` ou `--model small` pour réduire le temps de calcul.
 
 **Erreur de mémoire GPU (`CUDA out of memory`)** : relance avec
-`--batch-size 4`, ou un modèle plus léger (`--model medium`).
+`--batch-size 4`, ou un modèle plus léger (`--model medium`). Sur une carte
+compatible avec le calcul en demi-précision et disposant de 2 à 4 Go de mémoire
+vidéo, tu peux aussi essayer `--compute-type int8_float16 --batch-size 4`.
 
 **Avertissement `torchcodec` au démarrage** : sans conséquence. Le décodage
 passe par le binaire `ffmpeg`, pas par torchcodec.

@@ -118,6 +118,17 @@ def _validate(args: argparse.Namespace) -> None:
         raise TranscriberError("--speakers et --min/--max-speakers sont exclusifs.")
 
 
+def _architectures(arch_list: list[str]) -> list[tuple[int, int]]:
+    """Convertit les architectures CUDA compilées, y compris sm_100 et sm_90a."""
+    versions = []
+    for arch in arch_list:
+        if arch.startswith("sm_"):
+            digits = arch[3:].rstrip("abcdefghijklmnopqrstuvwxyz")
+            if len(digits) >= 2 and digits.isdigit():
+                versions.append((int(digits[:-1]), int(digits[-1])))
+    return versions
+
+
 def _gpu_supported(capability: tuple[int, int], arch_list: list[str]) -> bool:
     """Vrai si torch embarque du code exécutable sur ce GPU.
 
@@ -125,12 +136,7 @@ def _gpu_supported(capability: tuple[int, int], arch_list: list[str]) -> bool:
     version mineure >= Y : une sm_89 exécute du sm_86, une sm_120 pas du sm_90.
     """
     major, minor = capability
-    for arch in arch_list:
-        if arch.startswith("sm_"):
-            digits = arch[3:].rstrip("abcdefghijklmnopqrstuvwxyz")
-            if int(digits[:-1]) == major and int(digits[-1]) <= minor:
-                return True
-    return False
+    return any(m == major and n <= minor for m, n in _architectures(arch_list))
 
 
 def _resolve_device(requested: str, compute_type: str) -> tuple[str, str]:
@@ -142,15 +148,23 @@ def _resolve_device(requested: str, compute_type: str) -> tuple[str, str]:
             "CUDA demandé mais indisponible. Relance avec --device cpu "
             "(compte plusieurs heures sur une réunion d'une heure)."
         )
+    capability = None
     if available and requested in ("auto", "cuda"):
         capability = torch.cuda.get_device_capability()
-        if not _gpu_supported(capability, torch.cuda.get_arch_list()):
+        arch_list = torch.cuda.get_arch_list()
+        if not _gpu_supported(capability, arch_list):
             message = (
                 f"La carte {torch.cuda.get_device_name()} (sm_{capability[0]}{capability[1]}) "
                 f"n'est pas prise en charge par PyTorch {torch.__version__}. "
-                "Mets à jour l'outil : uv tool install --reinstall "
-                "git+https://github.com/TerryHenrard/meeting-transcriber"
             )
+            versions = _architectures(arch_list)
+            if versions and capability > max(versions):
+                message += (
+                    "Mets à jour l'outil : uv tool install --reinstall "
+                    "git+https://github.com/TerryHenrard/meeting-transcriber"
+                )
+            else:
+                message += "Utilise le CPU avec --device cpu."
             if requested == "cuda":
                 raise TranscriberError(message)
             logger.warning(message)
@@ -159,7 +173,13 @@ def _resolve_device(requested: str, compute_type: str) -> tuple[str, str]:
     if requested == "auto" and not available:
         logger.warning("CUDA indisponible : bascule sur le CPU, le traitement sera très lent.")
     if compute_type == "auto":
-        compute_type = "float16" if device == "cuda" else "int8"
+        # CTranslate2 accepte int8 sur sm_61, mais float16 seulement à partir de sm_70.
+        if device == "cpu" or capability == (6, 1):
+            compute_type = "int8"
+        elif capability is not None and capability >= (7, 0):
+            compute_type = "float16"
+        else:
+            compute_type = "float32"
     return device, compute_type
 
 
